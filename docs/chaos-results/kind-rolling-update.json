@@ -1,0 +1,23 @@
+{
+  "scenario": "kind-rolling-update",
+  "ran_at": "2026-11-28",
+  "cluster": "kind v0.33.0, Kubernetes v1.37.0, one node",
+  "load": {
+    "rate_per_second": 30,
+    "duration_seconds": 150
+  },
+  "rollout": {
+    "command": "kubectl -n settle rollout restart deployment/payments-api",
+    "started_after_seconds": 30,
+    "replicas": 5,
+    "strategy": "maxSurge 1, maxUnavailable 0, preStop sleep 5s",
+    "duration_seconds": 30
+  },
+  "k6": {
+    "requests": 4500,
+    "errors": 0,
+    "error_rate": 0,
+    "p95_ms": 101.7,
+    "max_ms": 784.0
+  }
+}

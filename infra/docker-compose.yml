@@ -2,7 +2,7 @@ name: settle
 
 services:
   postgres:
-    image: postgres:16
+    build: ./postgres
     environment:
       # Local development credentials only.
       POSTGRES_USER: settle
@@ -12,7 +12,6 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./postgres/init-webhooks-db.sql:/docker-entrypoint-initdb.d/init-webhooks-db.sql:ro
     healthcheck:
       # "Container started" is not "accepting connections"; this tells Docker when it really is.
       test: ["CMD-SHELL", "pg_isready -U settle -d settle"]
@@ -38,10 +37,12 @@ services:
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      # Two listeners: processes on the host use localhost:9092, containers use kafka:29092.
+      KAFKA_LISTENERS: PLAINTEXT://:9092,INTERNAL://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,INTERNAL://kafka:29092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
@@ -83,6 +84,127 @@ services:
       - "16686:16686"
       - "4317:4317"
       - "4318:4318"
+
+  # --- Settle services: `docker compose --profile app up -d --build` -----------------------
+  # Local development values only. Ports match the host-run setup, so Prometheus scrapes either.
+  payments-migrate:
+    profiles: [app]
+    build: ../services/payments-api
+    image: settle/payments-api:dev
+    command: ["alembic", "upgrade", "head"]
+    environment: &payments-env
+      DATABASE_URL: postgresql+psycopg://settle:settle@postgres:5432/settle
+      REDIS_URL: redis://redis:6379/0
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      RISK_SERVICE_URL: http://risk-service:8003
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      TRANSFER_RATE_CAPACITY: ${TRANSFER_RATE_CAPACITY:-10}
+      TRANSFER_RATE_REFILL_PER_SECOND: ${TRANSFER_RATE_REFILL_PER_SECOND:-1}
+      RECONCILIATION_INTERVAL_SECONDS: ${RECONCILIATION_INTERVAL_SECONDS:-60}
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  payments-api:
+    profiles: [app]
+    image: settle/payments-api:dev
+    environment: *payments-env
+    ports: ["8000:8000"]
+    depends_on: &payments-deps
+      payments-migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+    restart: unless-stopped
+
+  outbox-relay:
+    profiles: [app]
+    image: settle/payments-api:dev
+    command: ["python", "-m", "payments_api.outbox_relay"]
+    environment: *payments-env
+    ports: ["9101:9101"]
+    healthcheck:  # workers have no /health route; their metrics server answering means alive
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/metrics', timeout=2)"]
+    depends_on: *payments-deps
+    restart: unless-stopped
+
+  reconciliation:
+    profiles: [app]
+    image: settle/payments-api:dev
+    command: ["python", "-m", "payments_api.reconciliation"]
+    environment: *payments-env
+    ports: ["9102:9102"]
+    healthcheck:  # workers have no /health route; their metrics server answering means alive
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9102/metrics', timeout=2)"]
+    depends_on: *payments-deps
+    restart: unless-stopped
+
+  webhook-migrate:
+    profiles: [app]
+    build: ../services/webhook-service
+    image: settle/webhook-service:dev
+    command: ["alembic", "upgrade", "head"]
+    environment: &webhook-env
+      DATABASE_URL: postgresql+psycopg://settle:settle@postgres:5432/settle_webhooks
+      ADMIN_TOKEN: local-admin-token-change-me
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      RETRY_BASE_SECONDS: ${RETRY_BASE_SECONDS:-1}
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  webhook-service:
+    profiles: [app]
+    image: settle/webhook-service:dev
+    environment: *webhook-env
+    ports: ["8001:8001"]
+    depends_on: &webhook-deps
+      webhook-migrate: {condition: service_completed_successfully}
+      kafka: {condition: service_healthy}
+    restart: unless-stopped
+
+  webhook-consumer:
+    profiles: [app]
+    image: settle/webhook-service:dev
+    command: ["python", "-m", "webhook_service.consumer"]
+    environment: *webhook-env
+    ports: ["9103:9103"]
+    healthcheck:  # workers have no /health route; their metrics server answering means alive
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9103/metrics', timeout=2)"]
+    depends_on: *webhook-deps
+    restart: unless-stopped
+
+  webhook-delivery-worker:
+    profiles: [app]
+    image: settle/webhook-service:dev
+    command: ["python", "-m", "webhook_service.delivery_worker"]
+    environment: *webhook-env
+    ports: ["9104:9104"]
+    healthcheck:  # workers have no /health route; their metrics server answering means alive
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9104/metrics', timeout=2)"]
+    depends_on: *webhook-deps
+    restart: unless-stopped
+
+  risk-service:
+    profiles: [app]
+    build: ../services/risk-service
+    image: settle/risk-service:dev
+    environment:
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    ports: ["8003:8003"]
+    restart: unless-stopped
+
+  mock-merchant:
+    profiles: [app]
+    build: ../services/mock-merchant
+    image: settle/mock-merchant:dev
+    environment:
+      FAILURE_RATE: ${MERCHANT_FAILURE_RATE:-0.3}
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    ports: ["8002:8002"]
+    restart: unless-stopped
 
 volumes:
   pgdata:

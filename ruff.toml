@@ -1,0 +1,7 @@
+# Lint settings for scripts outside the services (chaos/, loadtest/). Each service has its own
+# [tool.ruff] section with the same rules.
+line-length = 100
+target-version = "py314"
+
+[lint]
+select = ["E", "F", "I", "B", "UP"]

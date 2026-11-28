@@ -93,6 +93,8 @@ balanced ledger movements.
 - Any unexpected database failure rolls back the key, transfer, entries, and balance updates.
 - Database constraints reject zero entries, non-positive transfers, and invalid account balances.
 - Redis atomically enforces a token bucket per API client; transfers fail closed if it is down.
+- Postgres down: requests get `503` with `Retry-After`, the in-flight transaction (and its
+  idempotency key) rolls back, and the client can retry with the same key once it is back.
 - Kafka down: events wait in the outbox and are published when it recovers. Transfers continue.
 - Relay or consumer crash: events and messages are redelivered; `processed_events` makes the
   repeat a no-op, so merchants may see a webhook twice but deliveries are never lost.

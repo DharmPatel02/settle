@@ -61,11 +61,48 @@ jobs:
           path: services/${{ matrix.service }}/coverage.xml
           if-no-files-found: warn
 
-  # The single required status check for main: green only when every service passed.
+  images:
+    name: image ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [payments-api, webhook-service, mock-merchant, risk-service]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: services/${{ matrix.service }}
+          tags: settle/${{ matrix.service }}:ci
+          push: false
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compose file is valid
+        run: docker compose -f infra/docker-compose.yml --profile app config --quiet
+
+      - name: Kubernetes manifests render
+        run: |
+          kubectl kustomize deploy/k8s/base > /dev/null
+          kubectl kustomize deploy/k8s/overlays/kind > /dev/null
+
+  # The single required status check for main: green only when every job above passed.
   test:
-    needs: service
+    needs: [service, images, manifests]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: All services passed
-        run: test "${{ needs.service.result }}" = "success"
+      - name: All jobs passed
+        run: |
+          test "${{ needs.service.result }}" = "success"
+          test "${{ needs.images.result }}" = "success"
+          test "${{ needs.manifests.result }}" = "success"

@@ -17,7 +17,9 @@ Severity `page` means act now; `ticket` means fix during working hours.
 1. RED dashboard, pick the `job` from the alert: which route's error share rose, and when.
 2. Search the service's logs for `"level": "error"` around that time and open a `trace_id` in
    Jaeger. The red span shows which dependency failed.
-3. `GET /health/ready` on the service: 503 means it cannot reach Postgres.
+3. `GET /health/ready` on the service: 503 means it cannot reach Postgres. While the database
+   is unreachable, API requests get `503 Service unavailable` with `Retry-After: 2` and the logs
+   show `Database unavailable`.
 4. payments-api returns 503 on transfers when Redis is down (the rate limiter fails closed, ADR
    0006). Check `docker compose -f infra/docker-compose.yml ps redis`.
 

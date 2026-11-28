@@ -2,8 +2,8 @@
 //
 //   k6 run -e API_KEY=<key> -e SCENARIO=steady -e RATE=100 -e LABEL=baseline transfers.js
 //
-// SCENARIO: smoke | steady | spike | hot. Accounts come from seed.py (accounts.json).
-// The raw summary is saved to docs/perf-results/<scenario>-<label>.json.
+// SCENARIO: smoke | steady | spike | hot | chaos. Accounts come from seed.py (accounts.json, or
+// the file in ACCOUNTS). The raw summary is saved to <SUMMARY_DIR>/<scenario>-<label>.json.
 import http from "k6/http";
 import { check } from "k6";
 import { Counter } from "k6/metrics";
@@ -16,8 +16,9 @@ const SCENARIO = __ENV.SCENARIO || "smoke";
 const RATE = Number(__ENV.RATE || 100);
 const DURATION = __ENV.DURATION || "2m";
 const LABEL = __ENV.LABEL || "run";
+const SUMMARY_DIR = __ENV.SUMMARY_DIR || "../docs/perf-results";
 
-const seeded = JSON.parse(open("./accounts.json"));
+const seeded = JSON.parse(open(__ENV.ACCOUNTS || "./accounts.json"));
 const accounts = new SharedArray("accounts", () => seeded.accounts);
 const hot = new SharedArray("hot", () => seeded.hot);
 
@@ -53,6 +54,15 @@ const scenarios = {
       { target: Math.round(RATE / 4), duration: "30s" },
     ],
   },
+  // Background load for chaos/run.py: sources are the webhook-subscribed accounts.
+  chaos: {
+    executor: "constant-arrival-rate",
+    rate: RATE,
+    timeUnit: "1s",
+    duration: DURATION,
+    preAllocatedVUs: 50,
+    maxVUs: 500,
+  },
   // Many transfers out of the same few accounts: every request needs the same row locks.
   hot: {
     executor: "constant-arrival-rate",
@@ -78,7 +88,7 @@ function pick(list) {
 }
 
 export default function () {
-  const source = SCENARIO === "hot" ? pick(hot) : pick(accounts);
+  const source = SCENARIO === "hot" || SCENARIO === "chaos" ? pick(hot) : pick(accounts);
   let destination = pick(accounts);
   while (destination === source) destination = pick(accounts);
 
@@ -108,7 +118,7 @@ export default function () {
 export function handleSummary(data) {
   const name = `${SCENARIO}-${LABEL}`;
   return {
-    [`../docs/perf-results/${name}.json`]: JSON.stringify(data, null, 2),
+    [`${SUMMARY_DIR}/${name}.json`]: JSON.stringify(data, null, 2),
     stdout: textSummary(data, { indent: " ", enableColors: false }),
   };
 }

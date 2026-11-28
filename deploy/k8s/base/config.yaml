@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settle-config
+data:
+  REDIS_URL: redis://redis:6379/0
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  RISK_SERVICE_URL: http://risk-service:8003
+  OTEL_ENABLED: "false"
+  TRANSFER_RATE_CAPACITY: "10"
+  TRANSFER_RATE_REFILL_PER_SECOND: "1"

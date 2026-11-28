@@ -17,6 +17,19 @@ follows a transfer from the API request to the merchant's webhook.
 | `services/mock-merchant` | Fake merchant that verifies signatures and fails on purpose |
 | `services/risk-service` | Fraud scoring model (scikit-learn) served by FastAPI; see its [model card](services/risk-service/MODEL_CARD.md) |
 
+## Run everything with Docker
+
+```bash
+docker compose -f infra/docker-compose.yml --profile app up -d --build
+docker compose -f infra/docker-compose.yml exec payments-api \
+  python -m payments_api.create_api_client --name local
+```
+
+This starts Postgres, Redis, Kafka, Prometheus, Grafana and Jaeger, runs both migrations, then
+starts all nine Settle processes on the same ports as below. Swagger is at
+`http://localhost:8000/docs`. Without `--profile app`, only the infrastructure starts, for
+running the services from source.
+
 ## Run locally
 
 ```bash
@@ -125,3 +138,30 @@ k6 run -e API_KEY=<key> -e SCENARIO=steady -e RATE=100 -e LABEL=mine transfers.j
 
 Raw k6 summaries are saved in `docs/perf-results/`; results and the bottleneck fix are written
 up in [docs/performance.md](docs/performance.md).
+
+
+## Chaos tests
+
+With the Docker stack running (and a high transfer rate limit:
+`TRANSFER_RATE_CAPACITY=1000000 TRANSFER_RATE_REFILL_PER_SECOND=1000000` when starting it),
+[`chaos/run.py`](chaos/run.py) injects one failure while k6 sends transfers, then checks that
+every event was delivered exactly once and that the ledger still balances:
+
+```bash
+cd chaos
+uv run --project ../services/payments-api python run.py --api-key <key> webhook-crash
+# or: risk-down, kafka-down, postgres-restart
+```
+
+Results are in [docs/chaos.md](docs/chaos.md).
+
+## Kubernetes (kind)
+
+```bash
+deploy/k8s/kind-up.sh       # creates the cluster, loads the images, applies overlays/kind
+kubectl -n settle exec deploy/payments-api -- python -m payments_api.create_api_client --name k8s
+curl localhost:18000/health/ready
+```
+
+Manifests are in [`deploy/k8s/`](deploy/k8s/): a kustomize base and a kind overlay. A rolling
+update of payments-api under load is described in [docs/chaos.md](docs/chaos.md).
