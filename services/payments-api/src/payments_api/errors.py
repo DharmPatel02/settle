@@ -1,9 +1,13 @@
+import logging
 from dataclasses import dataclass
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -39,6 +43,21 @@ def install_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(Problem)
     def handle_problem(request: Request, exc: Problem) -> JSONResponse:
         return problem_response(exc, request.url.path)
+
+    @app.exception_handler(OperationalError)
+    def handle_database_unavailable(request: Request, exc: OperationalError) -> JSONResponse:
+        # Connection failures, restarts, deadlocks and lock timeouts are all temporary. A 500
+        # would tell clients "our bug, do not retry"; a 503 with Retry-After says "try again",
+        # which is safe because writes carry an Idempotency-Key and the failed transaction
+        # rolled back, releasing the key.
+        logger.warning("Database unavailable: %s", type(exc.orig).__name__)
+        problem = Problem(
+            503,
+            "Service unavailable",
+            "The database is temporarily unavailable. Retry the request shortly.",
+            headers={"Retry-After": "2"},
+        )
+        return problem_response(problem, request.url.path)
 
     @app.exception_handler(RequestValidationError)
     def handle_validation(request: Request, exc: RequestValidationError) -> JSONResponse:

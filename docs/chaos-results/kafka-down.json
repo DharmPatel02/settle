@@ -1,0 +1,60 @@
+{
+  "scenario": "kafka-down",
+  "ran_at": "2026-11-28T03:07:28+00:00",
+  "load": {
+    "rate_per_second": 30,
+    "duration_seconds": 180
+  },
+  "failure": {
+    "inject": "stop kafka",
+    "recover": "start kafka",
+    "outage_seconds": 60,
+    "injected_after_seconds": 30
+  },
+  "recovery": {
+    "seconds_since_injection_until_drained": 150.8,
+    "drain_seconds_after_load": 0.4
+  },
+  "k6": {
+    "requests": 5401,
+    "errors": 0,
+    "error_rate": 0,
+    "completed": 3722,
+    "pending_review": 1327,
+    "declined_or_rejected": 352,
+    "p95_ms": 155.9,
+    "max_ms": 1162.9
+  },
+  "max_during_run": {
+    "outbox_lag_seconds": 63.518785,
+    "risk_circuit_state": 0.0,
+    "webhook_backlog": 653.0
+  },
+  "final": {
+    "outbox_lag_seconds": 0.0,
+    "risk_circuit_state": 0.0,
+    "webhook_backlog": 0.0
+  },
+  "events": 5401,
+  "unpublished": 0,
+  "processed_events": 5401,
+  "deliveries_by_status": {
+    "SUCCEEDED": 5401
+  },
+  "delivery_attempts": 5401,
+  "merchant_missing": 0,
+  "merchant_duplicates": 0,
+  "ledger": {
+    "ledger_sum": 0,
+    "balance_mismatches": 0
+  },
+  "checks": {
+    "all_events_published": true,
+    "every_event_consumed_once": true,
+    "one_delivery_per_event": true,
+    "all_deliveries_succeeded": true,
+    "merchant_received_every_event": true,
+    "ledger_invariant_holds": true
+  },
+  "passed": true
+}

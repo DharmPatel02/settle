@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  # Expose the entry points on the node ports mapped in kind-config.yaml.
+  - target: {kind: Service, name: payments-api}
+    patch: |
+      - {op: add, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30080}
+  - target: {kind: Service, name: webhook-service}
+    patch: |
+      - {op: add, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30081}
+  - target: {kind: Service, name: mock-merchant}
+    patch: |
+      - {op: add, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30082}
+configMapGenerator:
+  # Local cluster used for load tests: lift the per-client transfer rate limit.
+  - name: settle-config
+    behavior: merge
+    literals:
+      - TRANSFER_RATE_CAPACITY=1000000
+      - TRANSFER_RATE_REFILL_PER_SECOND=1000000

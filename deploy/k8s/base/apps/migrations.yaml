@@ -1,0 +1,56 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: payments-migrate
+spec:
+  backoffLimit: 10  # retried until Postgres accepts connections
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      enableServiceLinks: false
+      containers:
+        - name: migrate
+          image: settle/payments-api:dev
+          command: ["alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef: {name: settle-config}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: settle-secrets, key: payments-database-url}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: webhook-migrate
+spec:
+  backoffLimit: 10  # retried until Postgres accepts connections
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      enableServiceLinks: false
+      containers:
+        - name: migrate
+          image: settle/webhook-service:dev
+          command: ["alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef: {name: settle-config}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: settle-secrets, key: webhooks-database-url}
+            - name: ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef: {name: settle-secrets, key: ADMIN_TOKEN}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}

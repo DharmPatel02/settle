@@ -1,0 +1,12 @@
+# One-node local cluster. NodePorts are mapped to host ports so k6 and curl can reach the
+# Services directly, through kube-proxy's load balancing across pods (unlike port-forward,
+# which pins one pod and breaks when that pod is replaced during a rolling update).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: settle
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - {containerPort: 30080, hostPort: 18000}  # payments-api
+      - {containerPort: 30081, hostPort: 18001}  # webhook-service admin API
+      - {containerPort: 30082, hostPort: 18002}  # mock-merchant

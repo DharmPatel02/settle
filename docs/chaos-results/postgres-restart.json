@@ -1,0 +1,60 @@
+{
+  "scenario": "postgres-restart",
+  "ran_at": "2026-11-28T03:17:30+00:00",
+  "load": {
+    "rate_per_second": 30,
+    "duration_seconds": 180
+  },
+  "failure": {
+    "inject": "stop postgres",
+    "recover": "start postgres",
+    "outage_seconds": 15,
+    "injected_after_seconds": 30
+  },
+  "recovery": {
+    "seconds_since_injection_until_drained": 151.8,
+    "drain_seconds_after_load": 1.5
+  },
+  "k6": {
+    "requests": 5401,
+    "errors": 497,
+    "error_rate": 0.092,
+    "completed": 3511,
+    "pending_review": 1067,
+    "declined_or_rejected": 326,
+    "p95_ms": 44.3,
+    "max_ms": 3004.2
+  },
+  "max_during_run": {
+    "outbox_lag_seconds": 0.0,
+    "risk_circuit_state": 0.0,
+    "webhook_backlog": 0.0
+  },
+  "final": {
+    "outbox_lag_seconds": 0.0,
+    "risk_circuit_state": 0.0,
+    "webhook_backlog": 0.0
+  },
+  "events": 4904,
+  "unpublished": 0,
+  "processed_events": 4904,
+  "deliveries_by_status": {
+    "SUCCEEDED": 4904
+  },
+  "delivery_attempts": 4904,
+  "merchant_missing": 0,
+  "merchant_duplicates": 0,
+  "ledger": {
+    "ledger_sum": 0,
+    "balance_mismatches": 0
+  },
+  "checks": {
+    "all_events_published": true,
+    "every_event_consumed_once": true,
+    "one_delivery_per_event": true,
+    "all_deliveries_succeeded": true,
+    "merchant_received_every_event": true,
+    "ledger_invariant_holds": true
+  },
+  "passed": true
+}

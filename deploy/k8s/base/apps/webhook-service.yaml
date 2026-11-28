@@ -1,0 +1,157 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webhook-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: webhook-service
+  template:
+    metadata:
+      labels:
+        app: webhook-service
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: webhook-service
+          image: settle/webhook-service:dev
+          ports:
+            - {name: http, containerPort: 8001}
+          envFrom:
+            - configMapRef: {name: settle-config}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: settle-secrets, key: webhooks-database-url}
+            - name: ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef: {name: settle-secrets, key: ADMIN_TOKEN}
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /health/live, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "500m", memory: 384Mi}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: webhook-service
+spec:
+  selector:
+    app: webhook-service
+  ports:
+    - {name: http, port: 8001, targetPort: http}
+---
+# Up to 3 replicas are useful: one per partition of transfers.events.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webhook-consumer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: webhook-consumer
+  template:
+    metadata:
+      labels:
+        app: webhook-consumer
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: webhook-consumer
+          image: settle/webhook-service:dev
+          command: ["python", "-m", "webhook_service.consumer"]
+          ports:
+            - {name: metrics, containerPort: 9103}
+          envFrom:
+            - configMapRef: {name: settle-config}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: settle-secrets, key: webhooks-database-url}
+            - name: ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef: {name: settle-secrets, key: ADMIN_TOKEN}
+          livenessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "500m", memory: 384Mi}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webhook-delivery-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: webhook-delivery-worker
+  template:
+    metadata:
+      labels:
+        app: webhook-delivery-worker
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: webhook-delivery-worker
+          image: settle/webhook-service:dev
+          command: ["python", "-m", "webhook_service.delivery_worker"]
+          ports:
+            - {name: metrics, containerPort: 9104}
+          envFrom:
+            - configMapRef: {name: settle-config}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: settle-secrets, key: webhooks-database-url}
+            - name: ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef: {name: settle-secrets, key: ADMIN_TOKEN}
+          livenessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "500m", memory: 384Mi}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
