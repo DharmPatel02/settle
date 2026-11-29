@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dashboard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dashboard
+  template:
+    metadata:
+      labels:
+        app: dashboard
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: dashboard
+          image: settle/dashboard:dev
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            # nginx resolves upstreams itself and does not apply resolv.conf search domains,
+            # so the names must be fully qualified.
+            - name: PAYMENTS_API_UPSTREAM
+              value: http://payments-api.settle.svc.cluster.local:8000
+            - name: WEBHOOK_SERVICE_UPSTREAM
+              value: http://webhook-service.settle.svc.cluster.local:8001
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            # nginx writes its pid and buffers to /tmp, and the rendered config to conf.d.
+            - {name: tmp, mountPath: /tmp}
+            - {name: conf, mountPath: /etc/nginx/conf.d}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: conf, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dashboard
+spec:
+  selector:
+    app: dashboard
+  ports:
+    - {name: http, port: 8080, targetPort: http}

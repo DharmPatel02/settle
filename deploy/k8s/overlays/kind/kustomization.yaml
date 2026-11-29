@@ -16,6 +16,10 @@ patches:
     patch: |
       - {op: add, path: /spec/type, value: NodePort}
       - {op: add, path: /spec/ports/0/nodePort, value: 30082}
+  - target: {kind: Service, name: dashboard}
+    patch: |
+      - {op: add, path: /spec/type, value: NodePort}
+      - {op: add, path: /spec/ports/0/nodePort, value: 30083}
 configMapGenerator:
   # Local cluster used for load tests: lift the per-client transfer rate limit.
   - name: settle-config

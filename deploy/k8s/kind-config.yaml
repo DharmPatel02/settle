@@ -10,3 +10,4 @@ nodes:
       - {containerPort: 30080, hostPort: 18000}  # payments-api
       - {containerPort: 30081, hostPort: 18001}  # webhook-service admin API
       - {containerPort: 30082, hostPort: 18002}  # mock-merchant
+      - {containerPort: 30083, hostPort: 18080}  # dashboard
