@@ -67,7 +67,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [payments-api, webhook-service, mock-merchant, risk-service]
+        include:
+          - {service: payments-api, context: services/payments-api}
+          - {service: webhook-service, context: services/webhook-service}
+          - {service: mock-merchant, context: services/mock-merchant}
+          - {service: risk-service, context: services/risk-service}
+          - {service: dashboard, context: dashboard}
     steps:
       - uses: actions/checkout@v4
 
@@ -76,11 +81,95 @@ jobs:
       - name: Build image
         uses: docker/build-push-action@v6
         with:
-          context: services/${{ matrix.service }}
+          context: ${{ matrix.context }}
           tags: settle/${{ matrix.service }}:ci
           push: false
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: dashboard/.nvmrc
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit and component tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: API types match the services' OpenAPI specs
+        run: |
+          uv python install 3.14
+          scripts/export-openapi.sh
+          npm run gen:api
+          git diff --exit-code -- openapi src/api
+
+  # The send-money flow in a real browser against payments-api, Postgres, Redis and risk-service.
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the services
+        run: >-
+          docker compose -f infra/docker-compose.yml --profile app
+          up -d --build --wait payments-api risk-service
+
+      - name: Create an API key
+        run: |
+          key=$(docker compose -f infra/docker-compose.yml exec -T payments-api \
+            python -m payments_api.create_api_client --name e2e --admin | awk '/API key/ {print $3}')
+          echo "::add-mask::$key"
+          echo "E2E_API_KEY=$key" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: dashboard/.nvmrc
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install dependencies and browser
+        working-directory: dashboard
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Playwright
+        working-directory: dashboard
+        run: npm run test:e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: dashboard/playwright-report
+
+      - name: Service logs
+        if: failure()
+        run: docker compose -f infra/docker-compose.yml --profile app logs --no-color payments-api
 
   manifests:
     runs-on: ubuntu-latest
@@ -97,12 +186,14 @@ jobs:
 
   # The single required status check for main: green only when every job above passed.
   test:
-    needs: [service, images, manifests]
+    needs: [service, dashboard, e2e, images, manifests]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: All jobs passed
         run: |
           test "${{ needs.service.result }}" = "success"
+          test "${{ needs.dashboard.result }}" = "success"
+          test "${{ needs.e2e.result }}" = "success"
           test "${{ needs.images.result }}" = "success"
           test "${{ needs.manifests.result }}" = "success"

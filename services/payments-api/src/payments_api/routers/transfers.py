@@ -20,7 +20,10 @@ router = APIRouter(prefix="/v1/transfers", tags=["transfers"])
     response_model=TransferResponse,
     status_code=status.HTTP_201_CREATED,
     responses={
-        202: {"description": "Held for manual review (status PENDING_REVIEW)."},
+        202: {
+            "model": TransferResponse,
+            "description": "Held for manual review (status PENDING_REVIEW).",
+        },
         **{code: {} for code in (400, 401, 404, 409, 422, 429, 503)},
     },
 )

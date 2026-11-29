@@ -2,33 +2,123 @@
 
 [![CI](https://github.com/DharmPatel02/settle/actions/workflows/ci.yml/badge.svg)](https://github.com/DharmPatel02/settle/actions/workflows/ci.yml)
 
-Settle is a payments and wallet API built with FastAPI and PostgreSQL. It uses an
-append-only, double-entry ledger and idempotent transfer requests to keep money movement safe.
-Each transfer is scored by a fraud-risk model before money moves, with a timeout, circuit breaker
-and fallback policy around the call. Transfer events go through a transactional outbox to Kafka,
-and a webhook service delivers them to merchants as signed webhooks with retries and a
-dead-letter queue. Every service exports Prometheus metrics, and one OpenTelemetry trace
-follows a transfer from the API request to the merchant's webhook.
+Settle is a payments and wallet system built with FastAPI, PostgreSQL and Kafka. It moves money
+through an append-only, double-entry ledger with idempotent transfer requests. Every transfer is
+scored by a fraud-risk model before money moves. Transfer events reach merchants as signed
+webhooks with retries and a dead-letter queue. It ships with metrics, traces, alerts, load and
+chaos tests, Kubernetes manifests, and a React dashboard.
 
-| Service | What it does |
+![Send money: a large transfer held for manual review by the risk model](docs/images/dashboard-send-money.png)
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI["dashboard<br/>React + TypeScript"] -->|"/api/payments"| API["payments-api<br/>FastAPI"]
+  UI -->|"/api/webhooks"| WHAPI["webhook-service<br/>admin API"]
+  API -->|"score before locking<br/>150 ms timeout, circuit breaker"| RISK["risk-service<br/>scikit-learn"]
+  API -->|"transfer + ledger entries + outbox row<br/>in one transaction"| PG[("PostgreSQL<br/>ledger, outbox")]
+  API -->|"token bucket"| REDIS[("Redis")]
+  RELAY["outbox relay"] -->|"FOR UPDATE SKIP LOCKED"| PG
+  RELAY -->|"key = account id"| KAFKA[["Kafka<br/>transfers.events"]]
+  KAFKA --> CONSUMER["webhook consumer<br/>dedupe by event id"]
+  CONSUMER --> WHDB[("PostgreSQL<br/>settle_webhooks")]
+  WORKER["delivery worker"] --> WHDB
+  WORKER -->|"HMAC-signed POST<br/>backoff + jitter, DLQ"| MERCHANT["merchant<br/>(mock-merchant)"]
+  WHAPI --> WHDB
+  RECON["reconciliation"] -->|"ledger invariant"| PG
+```
+
+| Component | What it does |
 |---|---|
-| `services/payments-api` | Accounts, transfers, ledger, idempotency, rate limiting, outbox relay |
-| `services/webhook-service` | Kafka consumer, signed webhook delivery, retries, DLQ admin API |
-| `services/mock-merchant` | Fake merchant that verifies signatures and fails on purpose |
-| `services/risk-service` | Fraud scoring model (scikit-learn) served by FastAPI; see its [model card](services/risk-service/MODEL_CARD.md) |
+| [`services/payments-api`](services/payments-api) | Accounts, deposits, transfers, ledger, idempotency, rate limiting, review queue; also runs the outbox relay and reconciliation |
+| [`services/webhook-service`](services/webhook-service) | Kafka consumer, signed webhook delivery with retries, DLQ admin API |
+| [`services/risk-service`](services/risk-service) | Fraud scoring model served by FastAPI; see its [model card](services/risk-service/MODEL_CARD.md) |
+| [`services/mock-merchant`](services/mock-merchant) | Fake merchant that verifies signatures and fails on purpose |
+| [`dashboard`](dashboard) | Accounts and ledger history, send money, transfer lookup, review queue, DLQ replay |
+| [`infra`](infra), [`deploy/k8s`](deploy/k8s) | Docker Compose stack with Prometheus, Grafana and Jaeger; kustomize manifests for kind |
+| [`loadtest`](loadtest), [`chaos`](chaos) | k6 scenarios and the failure-injection runner |
 
-## Run everything with Docker
+The full design, including failure scenarios, is in [docs/design.md](docs/design.md).
+
+## Quick start
 
 ```bash
 docker compose -f infra/docker-compose.yml --profile app up -d --build
 docker compose -f infra/docker-compose.yml exec payments-api \
-  python -m payments_api.create_api_client --name local
+  python -m payments_api.create_api_client --name local --admin
 ```
 
-This starts Postgres, Redis, Kafka, Prometheus, Grafana and Jaeger, runs both migrations, then
-starts all nine Settle processes on the same ports as below. Swagger is at
-`http://localhost:8000/docs`. Without `--profile app`, only the infrastructure starts, for
-running the services from source.
+Open the dashboard at http://localhost:8080 and paste the printed API key on the Settings page.
+The webhook admin token for the dead-letter page is `local-admin-token-change-me`. The API's
+Swagger UI is at http://localhost:8000/docs.
+
+## Key design decisions
+
+| Decision | Why | ADR |
+|---|---|---|
+| Money as integer minor units (`BIGINT`) | No rounding errors; the UI parses amounts with string arithmetic too | [0002](docs/adr/0002-integer-money.md) |
+| Pessimistic row locks, taken in UUID order | Prevents double spending; a fixed lock order prevents deadlocks | [0003](docs/adr/0003-pessimistic-locking.md) |
+| Idempotency keys stored in PostgreSQL | The stored answer commits in the same transaction as the transfer | [0004](docs/adr/0004-postgres-idempotency.md) |
+| Rate limiter fails closed | No unlimited transfers while Redis is down | [0006](docs/adr/0006-rate-limit-failure-policy.md) |
+| Transactional outbox, then Kafka | An event exists if and only if its transfer committed | [0007](docs/adr/0007-transactional-outbox.md), [0008](docs/adr/0008-kafka-for-events.md) |
+| Risk call before the locking transaction, with a fallback | No network call while holding row locks; a risk-service outage never blocks payments | [0010](docs/adr/0010-risk-check-fallback.md) |
+| Gradient-boosted trees, thresholds set by false-positive rate | Decline at 0.1% FPR, review at 2%: a stated cost to good customers | [0011](docs/adr/0011-risk-model.md) |
+| Trace context stored in the outbox and webhook rows | One trace follows a transfer across async hops | [0012](docs/adr/0012-observability.md) |
+| One image per service; plain manifests on kind | The same images run in Compose, CI and Kubernetes | [0013](docs/adr/0013-containers-and-kubernetes.md) |
+| Dashboard types generated from OpenAPI; one idempotency key per submission | Backend changes surface as type errors; a double-click or retry moves money once | [0014](docs/adr/0014-dashboard.md) |
+
+All ADRs are in [docs/adr/](docs/adr/).
+
+## Testing
+
+| Layer | What | Count |
+|---|---|---|
+| Backend | pytest against real PostgreSQL, Redis and Kafka (testcontainers); coverage 86–94% per service | 114 tests |
+| Concurrency | Double spend, lock-order deadlock, and duplicate idempotency key races, each with many threads | in [`test_concurrency.py`](services/payments-api/tests/test_concurrency.py) |
+| Ledger invariant | Checked after every database test: entries sum to 0 and every balance equals its entries | every test |
+| Dashboard | Vitest and React Testing Library: double-click, retry with the same key, review queue, DLQ replay, ledger paging | 15 tests |
+| End to end | Playwright in a real browser against the real services: create accounts, deposit, double-click send, check balances and ledger | 1 test |
+| Load | k6: smoke, steady, spike, hot accounts | [docs/performance.md](docs/performance.md) |
+| Chaos | Kill workers, stop risk-service, Kafka and Postgres under load | [docs/chaos.md](docs/chaos.md) |
+
+CI runs all of these except load and chaos on every push, and builds every image.
+
+## Results
+
+All numbers come from saved runs on one Apple M4 laptop.
+
+- **Risk model:** PR-AUC 0.963 against 0.563 for an IsolationForest baseline. The decline band
+  catches 87.5% of fraud while declining 0.09% of good transfers. Serving p95 is 2.4–3.3 ms.
+  ([model card](services/risk-service/MODEL_CARD.md))
+- **Bottleneck found under load:** OpenMP started one thread per core for every prediction.
+  Setting `OMP_NUM_THREADS=1` raised capacity from 107.6 to 143.1 transfers/s (+33%) and halved
+  median latency at 100/s (22.9 to 11.4 ms). ([performance](docs/performance.md))
+- **Chaos:** killing the webhook workers, or stopping risk-service or Kafka for 60 s, caused
+  0 errors. No events were lost, and the ledger balanced after every run. Stopping Postgres
+  turned up raw 500s; database errors now return a retryable 503. ([chaos](docs/chaos.md))
+- **Kubernetes:** a rolling update of 5 payments-api pods under 30 transfers/s finished with
+  0 errors in 4,500 requests. ([chaos](docs/chaos.md#rolling-update-on-kubernetes))
+
+![Accounts page with balances and deposits](docs/images/dashboard-accounts.png)
+
+## Dashboard development
+
+```bash
+cd dashboard
+npm ci
+npm run dev                # http://localhost:5173, proxies /api to localhost:8000 and :8001
+npm run lint && npm run typecheck && npm test
+E2E_API_KEY=<key> npm run test:e2e   # builds, serves on :4173, runs Playwright
+scripts/export-openapi.sh && npm run gen:api   # after changing an API
+```
+
+## What the Docker stack runs
+
+The quick start command starts Postgres, Redis, Kafka, Prometheus, Grafana and Jaeger, runs both
+migrations, then starts all nine Settle processes on the same ports as below, plus the dashboard
+on port 8080. Without `--profile app`, only the infrastructure starts, for running the services
+from source.
 
 ## Run locally
 
@@ -160,7 +250,7 @@ Results are in [docs/chaos.md](docs/chaos.md).
 ```bash
 deploy/k8s/kind-up.sh       # creates the cluster, loads the images, applies overlays/kind
 kubectl -n settle exec deploy/payments-api -- python -m payments_api.create_api_client --name k8s
-curl localhost:18000/health/ready
+curl localhost:18000/health/ready     # dashboard: http://localhost:18080
 ```
 
 Manifests are in [`deploy/k8s/`](deploy/k8s/): a kustomize base and a kind overlay. A rolling

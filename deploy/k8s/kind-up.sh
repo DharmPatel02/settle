@@ -16,9 +16,11 @@ for service in payments-api webhook-service risk-service mock-merchant; do
   docker build -q -t "settle/$service:dev" "services/$service"
   kind load docker-image --name settle "settle/$service:dev"
 done
+docker build -q -t settle/dashboard:dev dashboard
+kind load docker-image --name settle settle/dashboard:dev
 
 kubectl apply -k deploy/k8s/overlays/kind
 kubectl -n settle wait --for=condition=complete job/payments-migrate job/webhook-migrate --timeout=300s
 kubectl -n settle rollout status deployment --timeout=300s
 kubectl -n settle get pods
-echo "payments-api: http://localhost:18000  webhook admin: http://localhost:18001"
+echo "dashboard: http://localhost:18080  payments-api: http://localhost:18000  webhook admin: http://localhost:18001"

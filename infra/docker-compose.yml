@@ -206,5 +206,15 @@ services:
     ports: ["8002:8002"]
     restart: unless-stopped
 
+  dashboard:
+    profiles: [app]
+    build: ../dashboard
+    image: settle/dashboard:dev
+    ports: ["8080:8080"]
+    depends_on:
+      payments-api: {condition: service_started}
+      webhook-service: {condition: service_started}
+    restart: unless-stopped
+
 volumes:
   pgdata:

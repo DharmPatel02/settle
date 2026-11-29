@@ -14,7 +14,9 @@ The API provides accounts, deposits, transfers, ledger history, API-key authenti
 transfer rate limiting, PostgreSQL persistence, and RFC 7807 errors. Transfer events flow through
 a transactional outbox to Kafka; the webhook service turns them into signed, retried merchant
 webhooks with a dead-letter queue. A risk service scores transfers with a model trained on
-synthetic data; risky transfers are declined or held for manual review. Multi-region operation
+synthetic data; risky transfers are declined or held for manual review. A React dashboard covers
+the same flows for operators: accounts and ledger history, sending money, transfer lookup, the
+review queue, and dead-letter replay. Multi-region operation
 and training on real fraud labels are outside the current boundary.
 
 ## Risk checks
@@ -109,4 +111,6 @@ balanced ledger movements.
 
 Key rotation and revocation workflows are not defined yet. Webhook secrets are stored in plain
 text and published outbox rows are never pruned. Additional currencies need one external
-funding account per currency. Retention and archival rules remain to be decided.
+funding account per currency. Retention and archival rules remain to be decided. The dashboard
+keeps API keys in browser storage, which suits an operator tool on a local stack; customer-facing
+use would need a login and a backend session (ADR 0014).
